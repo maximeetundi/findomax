@@ -1,0 +1,126 @@
+version: '3.8'
+
+services:
+  # PostgreSQL with PostGIS
+  postgres:
+    image: postgis/postgis:15-3.3-alpine
+    container_name: findomax-postgres
+    environment:
+      POSTGRES_USER: findomax
+      POSTGRES_PASSWORD: findomax_secure_password
+      POSTGRES_DB: findomax
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - findomax-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U findomax"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MinIO (S3-compatible storage)
+  minio:
+    image: minio/minio:latest
+    container_name: findomax-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - findomax-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Backend API (Go)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: findomax-backend
+    ports:
+      - "8080:8080"
+    environment:
+      # Database
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: findomax
+      DB_PASSWORD: findomax_secure_password
+      DB_NAME: findomax
+      DB_SSLMODE: disable
+      
+      # JWT
+      JWT_SECRET: your-super-secret-jwt-key-change-in-production
+      JWT_EXPIRY: 24h
+      REFRESH_TOKEN_EXPIRY: 168h
+      
+      # MinIO
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: findomax
+      MINIO_USE_SSL: 0
+      MINIO_REGION: us-east-1
+      
+      # SMTP (Gmail)
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: 587
+      SMTP_USERNAME: agabadounir@gmail.com
+      SMTP_PASSWORD: "rvam azff imre sjfv"
+      SMTP_FROM_ADDRESS: agabadounir@gmail.com
+      SMTP_FROM_NAME: Findomax
+      
+      # App
+      APP_ENV: development
+      APP_PORT: 8080
+      APP_BASE_URL: http://localhost:8080
+      FRONTEND_URL: http://localhost:3000
+      
+      # Features
+      ALLOW_GUEST_POSTS: 1
+      REQUIRE_CAPTCHA_GUEST: 1
+      
+      # Rate Limiting
+      RATE_LIMIT_REQUESTS: 100
+      RATE_LIMIT_DURATION: 1m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - findomax-network
+
+  # Frontend (Nuxt 3)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: findomax-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NUXT_PUBLIC_API_BASE: http://localhost:8080/api
+    depends_on:
+      - backend
+    networks:
+      - findomax-network
+
+networks:
+  findomax-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  minio_data:
